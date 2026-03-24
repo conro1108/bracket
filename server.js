@@ -906,6 +906,12 @@ io.on('connection', (socket) => {
     io.to(joinedBracketId).emit('participant:left', {
       displayName: participant.displayName,
       participantCount: [...bracket.participants.values()].filter((p) => p.connected).length,
+      participants: [...bracket.participants.values()].map((p) => ({
+        participantId: p.participantId,
+        displayName: p.displayName,
+        connected: p.connected,
+        isHost: p.isHost,
+      })),
     });
 
     console.log(
@@ -951,7 +957,16 @@ io.on('connection', (socket) => {
       p.eligibleForMatchup = null;
     }
 
-    io.to(joinedBracketId).emit('bracket:state', serializeBracketPublic(bracket));
+    for (const [pid, p] of bracket.participants) {
+      const sock = io.sockets.sockets.get(p.socketId);
+      if (sock) {
+        sock.emit('bracket:state', {
+          ...serializeBracketPublic(bracket),
+          yourParticipantId: pid,
+          isHost: p.isHost || false,
+        });
+      }
+    }
     console.log(`[bracket] Bracket ${joinedBracketId} restarted`);
   });
 
@@ -974,7 +989,17 @@ io.on('connection', (socket) => {
 
     bracket.timerSeconds = secs;
     bracket.lastActivityAt = Date.now();
-    io.to(joinedBracketId).emit('bracket:state', serializeBracketPublic(bracket));
+
+    for (const [pid, p] of bracket.participants) {
+      const sock = io.sockets.sockets.get(p.socketId);
+      if (sock) {
+        sock.emit('bracket:state', {
+          ...serializeBracketPublic(bracket),
+          yourParticipantId: pid,
+          isHost: p.isHost || false,
+        });
+      }
+    }
   });
 
   // ── disconnect ────────────────────────────────────────────────────────────
@@ -995,6 +1020,12 @@ io.on('connection', (socket) => {
     io.to(joinedBracketId).emit('participant:left', {
       displayName: participant.displayName,
       participantCount: [...bracket.participants.values()].filter((p) => p.connected).length,
+      participants: [...bracket.participants.values()].map((p) => ({
+        participantId: p.participantId,
+        displayName: p.displayName,
+        connected: p.connected,
+        isHost: p.isHost,
+      })),
     });
 
     if (participant.isHost) {
@@ -1048,7 +1079,18 @@ process.on('SIGTERM', () => {
 process.on('SIGINT', () => {
   console.log('[bracket] SIGINT received. Saving state...');
   saveBackup();
+
+  // Clear cleanup interval
+  clearInterval(cleanupIntervalHandle);
+
+  // Clear all bracket timer and host-transfer handles
+  for (const bracket of brackets.values()) {
+    if (bracket._timerHandle) clearInterval(bracket._timerHandle);
+    if (bracket._hostTransferHandle) clearTimeout(bracket._hostTransferHandle);
+  }
+
   httpServer.close(() => {
+    console.log('[bracket] Server closed.');
     process.exit(0);
   });
 });

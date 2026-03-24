@@ -366,12 +366,12 @@ function bindSocketEvents(bracketId) {
     hideReconnectBanner();
     clearTimeout(state.reconnectTimer);
 
-    // Re-join after reconnect
-    if (state.participantId) {
+    // Emit join on initial connect or after reconnect when we have a display name
+    if (state.displayName) {
       socket.emit('join', {
         bracketId,
         displayName: state.displayName,
-        participantId: state.participantId,
+        participantId: state.participantId || undefined,
       });
     }
   });
@@ -457,8 +457,10 @@ function bindSocketEvents(bracketId) {
   socket.on('host:promoted', ({ hostToken }) => {
     sessionStorage.setItem(STORAGE_KEY_HOST_TOKEN, hostToken);
     state.isHost = true;
-    // Re-render current screen to show host controls
-    updateHostControls();
+    // Reconnect socket with new auth containing the hostToken
+    const bracketId = state.bracketId;
+    state.socket.disconnect();
+    initSocket(bracketId);
     showToast('You are now the host!', 'info');
   });
 
@@ -514,18 +516,20 @@ function bindSocketEvents(bracketId) {
    Join a bracket
    ============================================================ */
 function joinBracket(bracketId, displayName) {
-  const participantId = state.participantId || generateId();
-  state.participantId = participantId;
   state.displayName = displayName;
-
-  sessionStorage.setItem(STORAGE_KEY_PARTICIPANT, participantId);
   sessionStorage.setItem(STORAGE_KEY_DISPLAY, displayName);
+  state.participantId = sessionStorage.getItem(STORAGE_KEY_PARTICIPANT) || undefined;
 
   if (!state.socket) {
     initSocket(bracketId);
+    // connect handler will emit join
+  } else {
+    state.socket.emit('join', {
+      bracketId,
+      displayName,
+      participantId: state.participantId || undefined,
+    });
   }
-
-  state.socket.emit('join', { bracketId, displayName, participantId });
 }
 
 function generateId() {
@@ -1148,19 +1152,17 @@ dom.createForm.addEventListener('submit', async (e) => {
 
     // Store host credentials
     sessionStorage.setItem(STORAGE_KEY_HOST_TOKEN, data.hostToken);
-    sessionStorage.setItem(STORAGE_KEY_PARTICIPANT, data.participantId || generateId());
     sessionStorage.setItem(STORAGE_KEY_DISPLAY, hostName);
 
     state.bracketId = data.id;
     state.isHost = true;
-    state.participantId = sessionStorage.getItem(STORAGE_KEY_PARTICIPANT);
     state.displayName = hostName;
 
     // Update URL without reload
     window.history.pushState({}, '', '/bracket/' + data.id);
 
-    // Connect socket — the bindSocketEvents connect handler emits join
-    // when state.participantId is set (already set above), so no extra handler needed.
+    // Connect socket — the connect handler will emit join using state.displayName.
+    // The server will assign a participantId and return it via bracket:state.
     initSocket(data.id);
 
   } catch (err) {
