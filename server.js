@@ -12,6 +12,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 
 const PORT = process.env.PORT || 3000;
+const ALLOWED_ORIGIN = process.env.ALLOWED_ORIGIN || `http://localhost:${PORT}`;
 const BACKUP_FILE = join(__dirname, 'brackets-backup.json');
 const MAX_BRACKETS = 1000;
 const MAX_PARTICIPANTS = 50;
@@ -42,26 +43,41 @@ function nextPowerOf2(n) {
  */
 function buildInitialRound(items) {
   const size = nextPowerOf2(items.length);
-  const padded = [...items];
-  while (padded.length < size) padded.push(null);
+  const byeCount = size - items.length;
 
-  // Fisher-Yates shuffle
-  for (let i = padded.length - 1; i > 0; i--) {
+  // Shuffle only real items (Fisher-Yates)
+  const shuffled = [...items];
+  for (let i = shuffled.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
-    [padded[i], padded[j]] = [padded[j], padded[i]];
+    [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
   }
 
   const matchups = [];
-  for (let i = 0; i < padded.length; i += 2) {
+
+  // First, pair each bye with a real item so no null-vs-null matchups occur
+  for (let i = 0; i < byeCount; i++) {
     matchups.push({
       id: matchups.length,
-      itemA: padded[i],
-      itemB: padded[i + 1],
-      votes: {},       // participantId -> "A" | "B"
+      itemA: shuffled[i],
+      itemB: null,
+      votes: {},
       winner: null,
       status: 'pending',
     });
   }
+
+  // Then pair remaining real items together
+  for (let i = byeCount; i < shuffled.length; i += 2) {
+    matchups.push({
+      id: matchups.length,
+      itemA: shuffled[i],
+      itemB: shuffled[i + 1],
+      votes: {},
+      winner: null,
+      status: 'pending',
+    });
+  }
+
   return { matchups };
 }
 
@@ -160,6 +176,9 @@ function serializeBracketPublic(bracket) {
     }),
   }));
 
+  const lastRound = bracket.rounds[bracket.rounds.length - 1];
+  const champion = lastRound?.matchups[0]?.winner || null;
+
   return {
     id: bracket.id,
     name: bracket.name,
@@ -171,6 +190,7 @@ function serializeBracketPublic(bracket) {
     currentMatchup: bracket.currentMatchup,
     timerSeconds: bracket.timerSeconds,
     createdAt: bracket.createdAt,
+    champion,
     participantCount: bracket.participants.size,
     participants: [...bracket.participants.values()].map((p) => ({
       participantId: p.participantId,
@@ -268,11 +288,17 @@ function cleanupStaleBrackets() {
 const app = express();
 const httpServer = createServer(app);
 
+const ALLOWED_ORIGINS = new Set([
+  ALLOWED_ORIGIN,
+  `http://localhost:${PORT}`,
+  'http://localhost:3000',
+]);
+
 const io = new Server(httpServer, {
   cors: {
     origin: (origin, callback) => {
-      // Allow same-origin (no origin header) and localhost:3000 for dev
-      if (!origin || origin === `http://localhost:${PORT}` || origin === 'http://localhost:3000') {
+      // Allow same-origin (no origin header), ALLOWED_ORIGIN, and localhost for dev
+      if (!origin || ALLOWED_ORIGINS.has(origin)) {
         callback(null, true);
       } else {
         callback(new Error('Not allowed by CORS'));
@@ -282,7 +308,7 @@ const io = new Server(httpServer, {
   },
 });
 
-app.use(express.json());
+app.use(express.json({ limit: '50kb' }));
 app.use(express.static(join(__dirname, 'public')));
 
 // ── Rate limiting ─────────────────────────────────────────────────────────────
@@ -325,13 +351,13 @@ app.post('/api/brackets', createBracketLimiter, (req, res) => {
     .map((i) => sanitize(String(i)).slice(0, 100))
     .filter((i) => i.length > 0);
 
+  // Deduplicate before length checks
+  const uniqueItems = [...new Set(items)];
+
   if (name.length === 0) return res.status(400).json({ error: 'Bracket name cannot be empty.' });
   if (hostName.length === 0) return res.status(400).json({ error: 'Host name cannot be empty.' });
-  if (items.length < 4) return res.status(400).json({ error: 'At least 4 items are required.' });
-  if (items.length > 32) return res.status(400).json({ error: 'Maximum 32 items allowed.' });
-
-  // Deduplicate
-  const uniqueItems = [...new Set(items)];
+  if (uniqueItems.length < 4) return res.status(400).json({ error: 'At least 4 unique items are required.' });
+  if (uniqueItems.length > 32) return res.status(400).json({ error: 'Maximum 32 items allowed.' });
 
   // Generate a unique ID
   let id;
@@ -628,10 +654,21 @@ io.on('connection', (socket) => {
         console.log(`[bracket] Host reconnected to bracket ${bracketId}`);
       }
 
-      socket.emit('bracket:state', serializeBracketPublic(bracket));
+      const isHostReconnect = socket.handshake.auth?.hostToken === bracket.hostToken;
+      socket.emit('bracket:state', {
+        ...serializeBracketPublic(bracket),
+        yourParticipantId: existingPid,
+        isHost: isHostReconnect,
+      });
       io.to(bracketId).emit('participant:joined', {
         displayName: participant.displayName,
         participantCount: bracket.participants.size,
+        participants: [...bracket.participants.values()].map((p) => ({
+          participantId: p.participantId,
+          displayName: p.displayName,
+          connected: p.connected,
+          isHost: p.isHost,
+        })),
       });
       return;
     }
@@ -690,11 +727,18 @@ io.on('connection', (socket) => {
       ...serializeBracketPublic(bracket),
       yourParticipantId: participantId,
       yourDisplayName: displayName,
+      isHost,
     });
 
     io.to(bracketId).emit('participant:joined', {
       displayName,
       participantCount: bracket.participants.size,
+      participants: [...bracket.participants.values()].map((p) => ({
+        participantId: p.participantId,
+        displayName: p.displayName,
+        connected: p.connected,
+        isHost: p.isHost,
+      })),
     });
 
     console.log(`[bracket] ${displayName} joined bracket ${bracketId} (${participantId})`);
@@ -851,13 +895,17 @@ io.on('connection', (socket) => {
       reason: 'You were removed from this bracket by the host.',
     });
 
+    // Force kicked socket out of the room
+    const kickedSocket = io.sockets.sockets.get(participant.socketId);
+    if (kickedSocket) kickedSocket.leave(joinedBracketId);
+
     // Remove from bracket
     bracket.participants.delete(participantId);
     bracket.lastActivityAt = Date.now();
 
     io.to(joinedBracketId).emit('participant:left', {
       displayName: participant.displayName,
-      participantCount: bracket.participants.size,
+      participantCount: [...bracket.participants.values()].filter((p) => p.connected).length,
     });
 
     console.log(
@@ -974,13 +1022,23 @@ io.on('connection', (socket) => {
 
 loadBackup();
 
-setInterval(cleanupStaleBrackets, CLEANUP_INTERVAL_MS);
+const cleanupIntervalHandle = setInterval(cleanupStaleBrackets, CLEANUP_INTERVAL_MS);
 
 // ── SIGTERM handler ───────────────────────────────────────────────────────────
 
 process.on('SIGTERM', () => {
   console.log('[bracket] SIGTERM received. Saving state...');
   saveBackup();
+
+  // Clear cleanup interval
+  clearInterval(cleanupIntervalHandle);
+
+  // Clear all bracket timer and host-transfer handles
+  for (const bracket of brackets.values()) {
+    if (bracket._timerHandle) clearInterval(bracket._timerHandle);
+    if (bracket._hostTransferHandle) clearTimeout(bracket._hostTransferHandle);
+  }
+
   httpServer.close(() => {
     console.log('[bracket] Server closed.');
     process.exit(0);

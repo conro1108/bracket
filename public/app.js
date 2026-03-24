@@ -391,9 +391,12 @@ function bindSocketEvents(bracketId) {
 
   socket.on('bracket:state', (data) => {
     state.bracket = data;
-    state.isHost = !!sessionStorage.getItem(STORAGE_KEY_HOST_TOKEN) &&
-      data.hostToken === sessionStorage.getItem(STORAGE_KEY_HOST_TOKEN) ||
-      data.isHostForYou === true;
+    state.isHost = data.isHost === true;
+
+    if (data.yourParticipantId) {
+      state.participantId = data.yourParticipantId;
+      sessionStorage.setItem(STORAGE_KEY_PARTICIPANT, data.yourParticipantId);
+    }
 
     switch (data.status) {
       case 'lobby':
@@ -419,12 +422,17 @@ function bindSocketEvents(bracketId) {
     showScreen('screen-voting');
   });
 
-  socket.on('participant:joined', ({ displayName, participantCount, participants }) => {
+  socket.on('participant:joined', (data) => {
+    const { displayName, participantCount, participants } = data;
     if (state.bracket) {
       state.bracket.participantCount = participantCount;
       if (participants) state.bracket.participants = participants;
     }
-    renderParticipantList(participants || null, participantCount);
+    if (data.participants) {
+      renderParticipantList(data.participants, data.participantCount);
+    } else {
+      renderParticipantList(null, participantCount);
+    }
     updateParticipantCount(participantCount);
   });
 
@@ -444,6 +452,14 @@ function bindSocketEvents(bracketId) {
   socket.on('host:transferred', ({ newHostName }) => {
     showToast(newHostName + ' is now the host.', 'info');
     // Refresh state — server will send bracket:state after transfer
+  });
+
+  socket.on('host:promoted', ({ hostToken }) => {
+    sessionStorage.setItem(STORAGE_KEY_HOST_TOKEN, hostToken);
+    state.isHost = true;
+    // Re-render current screen to show host controls
+    updateHostControls();
+    showToast('You are now the host!', 'info');
   });
 
   socket.on('matchup:active', ({ matchup, round, voteCount, eligibleVoters }) => {
@@ -515,6 +531,18 @@ function joinBracket(bracketId, displayName) {
 function generateId() {
   // Lightweight ID for sessionStorage — not nanoid but sufficient client-side
   return Math.random().toString(36).slice(2, 10) + Math.random().toString(36).slice(2, 10);
+}
+
+/* ============================================================
+   Host Controls
+   ============================================================ */
+function updateHostControls() {
+  // Show/hide host-only elements based on current isHost state
+  dom.lobbyHostBadge.hidden = !state.isHost;
+  dom.hostControlsLobby.hidden = !state.isHost;
+  dom.lobbyWaitingMsg.hidden = state.isHost;
+  dom.closeMatchupBtn.hidden = !state.isHost;
+  dom.restartBtn.hidden = !state.isHost;
 }
 
 /* ============================================================
@@ -750,7 +778,6 @@ function openBracketPanel() {
   dom.bracketPanelTitle.textContent = state.bracket.name || 'Bracket';
   renderBracketTree(state.bracket);
   dom.bracketPanel.hidden = false;
-  dom.bracketPanel.removeAttribute('hidden');
 
   // Focus trap
   const closeBtn = dom.bracketPanelClose;
@@ -1111,7 +1138,7 @@ dom.createForm.addEventListener('submit', async (e) => {
 
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
-      showToast(err.message || 'Failed to create bracket.', 'error');
+      showToast(err.error || err.message || 'Failed to create bracket.', 'error');
       dom.createBtn.disabled = false;
       dom.createBtn.textContent = 'Create Bracket';
       return;
@@ -1132,17 +1159,9 @@ dom.createForm.addEventListener('submit', async (e) => {
     // Update URL without reload
     window.history.pushState({}, '', '/bracket/' + data.id);
 
-    // Connect socket
+    // Connect socket — the bindSocketEvents connect handler emits join
+    // when state.participantId is set (already set above), so no extra handler needed.
     initSocket(data.id);
-
-    // Emit join as host
-    state.socket.on('connect', () => {
-      state.socket.emit('join', {
-        bracketId: data.id,
-        displayName: hostName,
-        participantId: state.participantId,
-      });
-    });
 
   } catch (err) {
     showToast('Network error. Please try again.', 'error');
