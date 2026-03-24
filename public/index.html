@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="Bracket — real-time tournament voting for friend groups" />
+  <title>Bracket</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <!-- Toast notification container -->
+  <div id="toast-container" aria-live="assertive" aria-atomic="true" role="status"></div>
+
+  <!-- Reconnecting banner -->
+  <div id="reconnect-banner" class="reconnect-banner" hidden aria-live="polite">
+    <span id="reconnect-banner-text">Reconnecting…</span>
+  </div>
+
+  <!-- Screen: Home (create bracket) -->
+  <main id="screen-home" class="screen active" role="main" aria-labelledby="home-heading">
+    <div class="screen-inner">
+      <header class="app-header">
+        <h1 id="home-heading" class="logo">Bracket</h1>
+        <p class="tagline">Real-time tournament voting for friend groups</p>
+      </header>
+
+      <form id="create-form" class="card" novalidate>
+        <h2 class="card-title">Create a Bracket</h2>
+
+        <div class="form-group">
+          <label for="bracket-name" class="form-label">Bracket name</label>
+          <input
+            type="text"
+            id="bracket-name"
+            class="form-input"
+            maxlength="100"
+            placeholder="Best Pizza in Town"
+            autocomplete="off"
+            required
+            aria-describedby="bracket-name-error"
+          />
+          <span id="bracket-name-error" class="field-error" role="alert" hidden></span>
+        </div>
+
+        <div class="form-group">
+          <label for="host-name" class="form-label">Your name</label>
+          <input
+            type="text"
+            id="host-name"
+            class="form-input"
+            maxlength="30"
+            placeholder="Your name"
+            autocomplete="nickname"
+            required
+            aria-describedby="host-name-error"
+          />
+          <span id="host-name-error" class="field-error" role="alert" hidden></span>
+        </div>
+
+        <div class="form-group">
+          <label for="items-bulk" class="form-label">Items</label>
+          <textarea
+            id="items-bulk"
+            class="form-textarea"
+            rows="6"
+            placeholder="Paste items, one per line"
+            aria-describedby="items-hint items-error"
+          ></textarea>
+          <span id="items-hint" class="field-hint">Paste items, one per line — or add them individually below</span>
+          <span id="items-error" class="field-error" role="alert" hidden></span>
+        </div>
+
+        <div class="form-group form-inline">
+          <input
+            type="text"
+            id="item-input"
+            class="form-input"
+            maxlength="100"
+            placeholder="Add a single item"
+            aria-label="Add individual item"
+          />
+          <button type="button" id="add-item-btn" class="btn btn-secondary" aria-label="Add item">Add</button>
+        </div>
+
+        <div class="item-list-header">
+          <span class="form-label">Items added</span>
+          <span id="item-count" class="item-count badge">0</span>
+        </div>
+
+        <ul id="item-list" class="item-list" aria-label="Items list" aria-live="polite">
+          <li class="item-list-empty" id="item-list-empty">
+            Add at least 4 items to get started
+          </li>
+        </ul>
+
+        <button type="submit" id="create-btn" class="btn btn-primary btn-large" disabled>
+          Create Bracket
+        </button>
+      </form>
+    </div>
+  </main>
+
+  <!-- Screen: Join (enter display name) -->
+  <main id="screen-join" class="screen" role="main" aria-labelledby="join-heading" hidden>
+    <div class="screen-inner screen-inner--centered">
+      <header class="app-header">
+        <h1 class="logo">Bracket</h1>
+      </header>
+      <div class="card">
+        <h2 id="join-heading" class="card-title">Join Bracket</h2>
+        <p id="join-bracket-name" class="join-bracket-name"></p>
+        <form id="join-form" novalidate>
+          <div class="form-group">
+            <label for="display-name" class="form-label">Your name</label>
+            <input
+              type="text"
+              id="display-name"
+              class="form-input"
+              maxlength="30"
+              placeholder="Enter your display name"
+              autocomplete="nickname"
+              required
+              aria-describedby="display-name-error"
+            />
+            <span id="display-name-error" class="field-error" role="alert" hidden></span>
+          </div>
+          <button type="submit" id="join-btn" class="btn btn-primary btn-large">Join Bracket</button>
+        </form>
+        <div id="join-loading" class="loading-state" hidden>
+          <div class="spinner" aria-label="Joining…"></div>
+          <p>Joining…</p>
+        </div>
+        <div id="join-not-found" class="error-state" hidden>
+          <p class="error-message">Bracket not found.</p>
+          <a href="/" class="btn btn-secondary">Create a new bracket</a>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <!-- Screen: Lobby -->
+  <main id="screen-lobby" class="screen" role="main" aria-labelledby="lobby-heading" hidden>
+    <div class="screen-inner">
+      <header class="lobby-header">
+        <h1 id="lobby-heading" class="screen-title" tabindex="-1"></h1>
+        <span class="badge host-badge" id="lobby-host-badge" hidden>Host</span>
+      </header>
+
+      <div class="card share-card">
+        <p class="share-label">Invite your friends</p>
+        <p id="share-link-display" class="share-link-text"></p>
+        <button id="share-btn" class="btn btn-share btn-large" aria-label="Share bracket link">
+          <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/>
+            <line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/>
+            <line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/>
+          </svg>
+          Share Link
+        </button>
+      </div>
+
+      <div class="card">
+        <div class="participants-header">
+          <h2 class="card-subtitle">Participants</h2>
+          <span id="participant-count" class="badge">0</span>
+        </div>
+        <ul id="participant-list" class="participant-list" aria-label="Participants" aria-live="polite"></ul>
+      </div>
+
+      <!-- Host-only controls -->
+      <div id="host-controls-lobby" class="host-controls" hidden>
+        <div class="form-group">
+          <label for="timer-input" class="form-label">
+            Per-round timer
+            <span class="field-hint">(optional, 5–300 seconds)</span>
+          </label>
+          <div class="form-inline">
+            <input
+              type="number"
+              id="timer-input"
+              class="form-input"
+              min="5"
+              max="300"
+              placeholder="No timer"
+              aria-label="Timer in seconds"
+            />
+            <button id="set-timer-btn" class="btn btn-secondary" type="button">Set</button>
+          </div>
+        </div>
+        <button id="start-btn" class="btn btn-primary btn-large">Start Bracket</button>
+      </div>
+
+      <p id="lobby-waiting-msg" class="waiting-message" hidden>Waiting for the host to start…</p>
+    </div>
+  </main>
+
+  <!-- Screen: Voting -->
+  <main id="screen-voting" class="screen" role="main" aria-labelledby="voting-heading" hidden>
+    <!-- Timer bar -->
+    <div id="timer-bar-wrap" class="timer-bar-wrap" hidden aria-label="Time remaining">
+      <div id="timer-bar" class="timer-bar"></div>
+      <span id="timer-label" class="timer-label" aria-live="polite"></span>
+    </div>
+
+    <div class="screen-inner">
+      <header class="voting-header">
+        <h1 id="voting-heading" class="screen-title" tabindex="-1"></h1>
+        <div class="voting-meta">
+          <span id="round-label" class="round-label"></span>
+          <span id="vote-progress" class="vote-progress" aria-live="polite"></span>
+        </div>
+      </header>
+
+      <!-- Late joiner overlay -->
+      <div id="late-join-state" class="late-join-state" hidden>
+        <div class="card card--centered">
+          <p class="waiting-message">Waiting for current matchup to finish…</p>
+          <p class="waiting-submessage">You'll be able to vote starting with the next matchup.</p>
+        </div>
+      </div>
+
+      <!-- Vote buttons -->
+      <div id="vote-area" class="vote-area" role="group" aria-label="Vote for your choice">
+        <button
+          id="vote-btn-a"
+          class="vote-btn"
+          role="button"
+          aria-pressed="false"
+          aria-label="Vote for option A"
+        >
+          <span class="vote-check" aria-hidden="true">✓</span>
+          <span id="vote-label-a" class="vote-label"></span>
+        </button>
+        <div class="vs-divider" aria-hidden="true">VS</div>
+        <button
+          id="vote-btn-b"
+          class="vote-btn"
+          role="button"
+          aria-pressed="false"
+          aria-label="Vote for option B"
+        >
+          <span class="vote-check" aria-hidden="true">✓</span>
+          <span id="vote-label-b" class="vote-label"></span>
+        </button>
+      </div>
+
+      <!-- Matchup result interstitial -->
+      <div id="matchup-result" class="matchup-result" hidden aria-live="assertive">
+        <div class="card card--centered card--result">
+          <p class="result-winner-label">Advances!</p>
+          <p id="result-winner-name" class="result-winner-name"></p>
+          <p id="result-tiebreaker" class="result-tiebreaker" hidden>Tie-breaker!</p>
+        </div>
+      </div>
+
+      <div class="voting-actions">
+        <button id="view-bracket-btn" class="btn btn-secondary" aria-label="View full bracket tree">
+          View Bracket
+        </button>
+        <!-- Host only -->
+        <button id="close-matchup-btn" class="btn btn-host" hidden aria-label="Force close current matchup">
+          Close Matchup
+        </button>
+      </div>
+    </div>
+  </main>
+
+  <!-- Screen: Champion -->
+  <main id="screen-champion" class="screen" role="main" aria-labelledby="champion-heading" hidden>
+    <canvas id="confetti-canvas" class="confetti-canvas" aria-hidden="true"></canvas>
+    <div class="screen-inner screen-inner--centered">
+      <div class="champion-card card">
+        <p class="champion-eyebrow">Champion</p>
+        <p id="champion-bracket-name" class="champion-bracket-name"></p>
+        <h1 id="champion-heading" class="champion-name" tabindex="-1"></h1>
+        <div class="champion-trophy" aria-hidden="true">🏆</div>
+        <div class="champion-actions">
+          <button id="share-result-btn" class="btn btn-primary btn-large">Share Result</button>
+          <!-- Host only -->
+          <button id="restart-btn" class="btn btn-host" hidden>Restart Bracket</button>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <!-- Screen: Kicked -->
+  <main id="screen-kicked" class="screen" role="main" aria-labelledby="kicked-heading" hidden>
+    <div class="screen-inner screen-inner--centered">
+      <div class="card card--centered">
+        <div class="screen-icon" aria-hidden="true">🚫</div>
+        <h1 id="kicked-heading" class="screen-title" tabindex="-1">You were removed</h1>
+        <p class="screen-message">You were removed from this bracket by the host.</p>
+        <a href="/" class="btn btn-primary">Go Home</a>
+      </div>
+    </div>
+  </main>
+
+  <!-- Screen: Ended -->
+  <main id="screen-ended" class="screen" role="main" aria-labelledby="ended-heading" hidden>
+    <div class="screen-inner screen-inner--centered">
+      <div class="card card--centered">
+        <div class="screen-icon" aria-hidden="true">📭</div>
+        <h1 id="ended-heading" class="screen-title" tabindex="-1">This bracket has ended</h1>
+        <p class="screen-message">The bracket is no longer available.</p>
+        <a href="/" class="btn btn-primary">Create a New Bracket</a>
+      </div>
+    </div>
+  </main>
+
+  <!-- Bracket panel overlay -->
+  <div
+    id="bracket-panel"
+    class="bracket-panel"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="bracket-panel-title"
+    hidden
+  >
+    <div class="bracket-panel-header">
+      <h2 id="bracket-panel-title" class="bracket-panel-title">Bracket</h2>
+      <button id="bracket-panel-close" class="icon-btn" aria-label="Close bracket view">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true">
+          <line x1="18" y1="6" x2="6" y2="18"/>
+          <line x1="6" y1="6" x2="18" y2="18"/>
+        </svg>
+      </button>
+    </div>
+    <div class="bracket-panel-body">
+      <div id="bracket-tree" class="bracket-tree" role="tree" aria-label="Bracket matchups"></div>
+    </div>
+  </div>
+
+  <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
